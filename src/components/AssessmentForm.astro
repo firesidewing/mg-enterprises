@@ -1,7 +1,7 @@
 ---
 import { AGE_BRACKETS, DEVICE_FAMILIES } from '../data/catalog';
 
-const formEndpoint = import.meta.env.PUBLIC_FORM_ENDPOINT || '';
+const formEndpoint = import.meta.env.PUBLIC_FORM_ENDPOINT || '/api/assessment';
 ---
 
 <div
@@ -211,6 +211,10 @@ const formEndpoint = import.meta.env.PUBLIC_FORM_ENDPOINT || '';
     </div>
 
     <input type="hidden" name="illustrativeEstimate" id="f-est-hidden" value="" />
+    <div class="sr-only" aria-hidden="true">
+      <label for="f-website">Website</label>
+      <input id="f-website" name="website" type="text" tabindex="-1" autocomplete="off" />
+    </div>
 
     <div
       id="form-error"
@@ -224,7 +228,7 @@ const formEndpoint = import.meta.env.PUBLIC_FORM_ENDPOINT || '';
         id="form-submit-btn"
         class="inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[3px] bg-navy px-7 py-4 text-[15px] font-semibold text-stone transition-colors hover:bg-navy-surface disabled:opacity-60"
       >
-        Submit Recovery Request
+        <span id="form-submit-label">Submit Recovery Request</span>
         <svg class="h-4 w-4 shrink-0" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M3.5 8h9m0 0-3.5-3.5M12.5 8 9 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
@@ -240,7 +244,7 @@ const formEndpoint = import.meta.env.PUBLIC_FORM_ENDPOINT || '';
   <div id="form-success" class="hidden space-y-5">
     <div class="rounded-[4px] bg-navy p-6 text-ink-on-dark">
       <h3 class="font-display text-2xl font-semibold text-ink-on-dark">
-        Assessment request ready for review.
+        Recovery request received.
       </h3>
       <p id="success-message" class="mt-2 text-[15px] leading-relaxed text-muted-on-dark"></p>
     </div>
@@ -272,10 +276,13 @@ const formEndpoint = import.meta.env.PUBLIC_FORM_ENDPOINT || '';
 </div>
 
 <script>
+  import { track } from '@vercel/analytics';
+
   const wrapper = document.querySelector<HTMLElement>('.mg-assessment-form');
   const form = document.getElementById('assessment-intake-form') as HTMLFormElement | null;
   const errorBox = document.getElementById('form-error');
   const submitBtn = document.getElementById('form-submit-btn') as HTMLButtonElement | null;
+  const submitLabel = document.getElementById('form-submit-label');
   const successBox = document.getElementById('form-success');
   const successMsg = document.getElementById('success-message');
   const successSummary = document.getElementById('success-summary');
@@ -374,10 +381,8 @@ const formEndpoint = import.meta.env.PUBLIC_FORM_ENDPOINT || '';
     }
 
     errorBox?.classList.add('hidden');
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Preparing request…';
-    }
+    if (submitBtn) submitBtn.disabled = true;
+    if (submitLabel) submitLabel.textContent = 'Sending request…';
 
     const payload = {
       audience: String(data.get('audience') || 'end-user'),
@@ -391,48 +396,59 @@ const formEndpoint = import.meta.env.PUBLIC_FORM_ENDPOINT || '';
       age: String(data.get('age') || ''),
       illustrativeEstimate: String(data.get('illustrativeEstimate') || ''),
       details: String(data.get('details') || '').trim(),
+      website: String(data.get('website') || '').trim(),
     };
 
-    const endpoint = wrapper?.dataset.endpoint?.trim();
-    let deliveredLive = false;
+    const endpoint = wrapper?.dataset.endpoint?.trim() || '/api/assessment';
 
-    if (endpoint) {
-      try {
-        const resp = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (!resp.ok) throw new Error('Submission endpoint returned an error.');
-        deliveredLive = true;
-      } catch {
-        if (errorBox) {
-          errorBox.textContent = 'We could not reach the submission endpoint right now. Please try again or copy your fleet summary below.';
-          errorBox.classList.remove('hidden');
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) {
+        let serverMessage = 'We could not send your request right now. Please try again in a moment.';
+        try {
+          const errBody = (await resp.json()) as { error?: string };
+          if (errBody?.error) serverMessage = errBody.error;
+        } catch {
+          // keep fallback error message
         }
-        if (submitBtn) {
-          submitBtn.disabled = false;
-          submitBtn.textContent = 'Submit Equipment Recovery Request';
-        }
-        return;
+        throw new Error(serverMessage);
       }
+    } catch (err) {
+      if (errorBox) {
+        errorBox.textContent =
+          err instanceof Error
+            ? err.message
+            : 'We could not reach the submission endpoint right now. Please try again.';
+        errorBox.classList.remove('hidden');
+      }
+      if (submitBtn) submitBtn.disabled = false;
+      if (submitLabel) submitLabel.textContent = 'Submit Recovery Request';
+      return;
     }
+
+    track('assessment_submitted', {
+      audience: payload.audience,
+      program: payload.program,
+    });
 
     const lines = [
       `Contact: ${payload.name} (${payload.company})`,
       `Email: ${payload.email}${payload.phone ? ` · Phone: ${payload.phone}` : ''}`,
       `Role: ${payload.audience === 'partner' ? 'Channel Partner / Systems Integrator' : 'End-User Organization'}`,
       `Program: ${payload.program}`,
-      `Fleet: ${payload.quantity} units · ${payload.family} · ${payload.age} yrs`,
+      `Fleet: ${payload.quantity} units · ${familyLabels[payload.family] || payload.family} · ${ageLabels[payload.age] || payload.age}`,
       payload.illustrativeEstimate ? `Calculator Rough Estimate: ${payload.illustrativeEstimate} (illustrative)` : null,
       payload.details ? `Notes: ${payload.details}` : null,
     ].filter(Boolean);
 
     if (successSummary) successSummary.textContent = lines.join('\n');
     if (successMsg) {
-      successMsg.textContent = deliveredLive
-        ? 'Your Equipment Recovery Assessment request has been transmitted to MG Enterprises. A lifecycle advisor will respond with next steps.'
-        : 'Preview mode active (ready for Vercel Resend/Formspree endpoint wiring via PUBLIC_FORM_ENDPOINT). Your structured fleet summary is ready below.';
+      successMsg.textContent =
+        'Your Equipment Recovery Assessment request has been sent to MG Enterprises. A lifecycle advisor will follow up shortly.';
     }
 
     form.classList.add('hidden');
@@ -456,9 +472,7 @@ const formEndpoint = import.meta.env.PUBLIC_FORM_ENDPOINT || '';
     form?.reset();
     form?.classList.remove('hidden');
     successBox?.classList.add('hidden');
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.textContent = 'Submit Equipment Recovery Request';
-    }
+    if (submitBtn) submitBtn.disabled = false;
+    if (submitLabel) submitLabel.textContent = 'Submit Recovery Request';
   });
 </script>

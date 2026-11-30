@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css';
+import Analytics from '@vercel/analytics/astro';
 import BrandMark from '../components/BrandMark.astro';
 import { SUPPORTED_MANUFACTURERS } from '../data/catalog';
 
@@ -39,6 +40,7 @@ const navItems = [
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonicalURL} />
     <meta name="theme-color" content="#0B1D35" />
+    <Analytics />
   </head>
   <body class="bg-stone text-ink antialiased selection:bg-navy selection:text-brass-light">
     <a
